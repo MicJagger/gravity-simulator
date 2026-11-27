@@ -7,36 +7,33 @@ mod window;
 
 use std::{
     error::Error,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use sdl3::event::Event;
+use crate::{universe::Universe, window::Window};
 
-use crate::{universe::Universe, vertices::Vertices, window::Window};
+#[derive(PartialEq)]
+pub enum StopReason {
+    Quit,
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     env_logger::init();
     let window_size = (800u32, 600u32);
     let mut window = Window::new(window_size);
-    let mut universe = Universe::new();
-    universe.bodies.load_bodies("bodies/solar-system.ndjson")?;
-    let frametime_target = 1_000_000_000i64 / 60;
-    'running: loop {
-        let start = Instant::now();
-        for event in window.event_pump.poll_iter() {
-            match event {
-                Event::Quit { .. } => break 'running,
-                Event::KeyDown { .. } | Event::KeyUp { .. } => (),
-                _ => {}
-            }
+    let universe = Arc::new(Universe::new());
+    let universe_handle = &Arc::clone(&universe);
+    {
+        let mut bodies = universe.bodies_mutex.lock().unwrap();
+        bodies.load_bodies("bodies/solar-system.ndjson")?;
+        // let bodyref = bodies.get_body("sol")?;
+        // println!("{:e}", bodyref.mass());
+    }
+    loop {
+        if window.run_frame(universe_handle).is_err() {
+            break;
         }
-        let vertices = Vertices::new();
-        window.render(&vertices);
-        let end = Instant::now();
-        let frame_time = (end - start).as_nanos() as i64;
-        if frametime_target - frame_time >= 0 {
-            spin_sleep::sleep(Duration::new(0, (frametime_target - frame_time) as u32));
-        };
     }
     Ok(())
 }

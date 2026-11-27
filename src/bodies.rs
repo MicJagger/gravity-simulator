@@ -4,6 +4,14 @@ use ordered_hash_map::OrderedHashMap;
 use serde::Deserialize;
 use serde_json::Deserializer;
 
+use crate::universe::C;
+
+/// gravitational constant G in (meters^3)/(kilograms*seconds^2)
+const G: f64 = 6.6743015e-11;
+/// scales values of the magnitude of the solar system to reasonable values for f32
+const VISUAL_SCALAR: f64 = 1.0 / C;
+
+/// used for inserting into Bodies
 #[derive(Deserialize)]
 pub struct Body {
     pub name: String,
@@ -23,36 +31,153 @@ pub struct Body {
     pub luminosity: f64,
 }
 
+/// used for reading from Bodies and adjusting values
 #[allow(dead_code)]
 pub struct BodyRef<'a> {
+    // settings from parent Bodies
+    tick_rate: &'a f64,
+    sub_tick_rate: &'a usize,
+    time_scalar: &'a f64,
+    gravity_scalar: &'a f64,
+    radii_scalar_all: &'a f64,
+    // body values
     name: &'a String,
-    /// x, y, z in meters
-    pub position: (&'a mut f64, &'a mut f64, &'a mut f64),
-    /// x, y, z in meters
-    pub velocity: (&'a mut f64, &'a mut f64, &'a mut f64),
-    /// theta, phi, psi in degrees
-    pub rotation: (&'a mut f32, &'a mut f32, &'a mut f32),
-    /// theta, phi, psi in degrees
-    pub rotation_velocity: (&'a mut f32, &'a mut f32, &'a mut f32),
-    /// in kilograms
-    pub mass: &'a mut f64,
-    /// in meters
-    pub radius: &'a mut f64,
-    /// in watts
-    pub luminosity: &'a mut f64,
+    position: (&'a mut f64, &'a mut f64, &'a mut f64),
+    velocity: (&'a mut f64, &'a mut f64, &'a mut f64),
+    rotation: (&'a mut f32, &'a mut f32, &'a mut f32),
+    rotation_velocity: (&'a mut f32, &'a mut f32, &'a mut f32),
+    mass: &'a mut f64,
+    radius: &'a mut f64,
+    luminosity: &'a mut f64,
+    // individual body settings
+    radius_scalar: &'a mut f64,
+    // body internal
+    g_mass: &'a mut f64,
+    radius_scaled: &'a mut f32,
 }
 
 #[allow(dead_code)]
-impl BodyRef<'_> {
-    pub fn name(&self) -> &String {
-        self.name
+impl<'a> BodyRef<'a> {
+    pub fn name(&self) -> &'a String {
+        &self.name
+    }
+
+    pub fn set_name(&mut self, name: &String) {
+        todo!()
+    }
+
+    /// x, y, z in meters
+    pub fn position(&self) -> (f64, f64, f64) {
+        (*self.position.0, *self.position.1, *self.position.2)
+    }
+
+    /// x, y, z in meters
+    pub fn set_position(&mut self, position: (f64, f64, f64)) {
+        *self.position.0 = position.0;
+        *self.position.1 = position.1;
+        *self.position.2 = position.2;
+    }
+
+    /// x, y, z in meters/second
+    pub fn velocity(&self) -> (f64, f64, f64) {
+        (*self.velocity.0, *self.velocity.1, *self.velocity.2)
+    }
+
+    /// x, y, z in meters/second
+    pub fn set_velocity(&mut self, velocity: (f64, f64, f64)) {
+        *self.velocity.0 = velocity.0;
+        *self.velocity.1 = velocity.1;
+        *self.velocity.2 = velocity.2;
+    }
+
+    /// theta, phi, psi in degrees
+    pub fn rotation(&self) -> (f32, f32, f32) {
+        (*self.rotation.0, *self.rotation.1, *self.rotation.2)
+    }
+
+    /// theta, phi, psi in degrees
+    pub fn set_rotation(&mut self, rotation: (f32, f32, f32)) {
+        *self.rotation.0 = rotation.0;
+        *self.rotation.1 = rotation.1;
+        *self.rotation.2 = rotation.2;
+    }
+
+    /// theta, phi, psi in degrees/second
+    pub fn rotation_velocity(&self) -> (f32, f32, f32) {
+        (
+            *self.rotation_velocity.0,
+            *self.rotation_velocity.1,
+            *self.rotation_velocity.2,
+        )
+    }
+
+    /// theta, phi, psi in degrees/second
+    pub fn set_rotation_velocity(&mut self, rotation_velocity: (f32, f32, f32)) {
+        *self.rotation_velocity.0 = rotation_velocity.0;
+        *self.rotation_velocity.1 = rotation_velocity.1;
+        *self.rotation_velocity.2 = rotation_velocity.2;
+    }
+
+    /// in kilograms
+    pub fn mass(&self) -> f64 {
+        *self.mass
+    }
+
+    /// in kilograms
+    pub fn set_mass(&mut self, mass: f64) {
+        *self.mass = mass;
+        *self.g_mass = mass * G * self.gravity_scalar;
+    }
+
+    /// in meters
+    pub fn radius(&self) -> f64 {
+        *self.radius
+    }
+
+    /// in meters
+    pub fn set_radius(&mut self, radius: f64) {
+        *self.radius = radius;
+        self.update_radius_scaled();
+    }
+
+    /// in watts
+    pub fn luminosity(&self) -> f64 {
+        *self.luminosity
+    }
+
+    /// in watts
+    pub fn set_luminosity(&mut self, luminosity: f64) {
+        *self.luminosity = luminosity;
+    }
+
+    /// scalar for individual visual radius
+    pub fn radius_scalar(&self) -> f64 {
+        *self.radius_scalar
+    }
+
+    pub fn set_radius_scalar(&mut self, radius_scalar: f64) {
+        *self.radius_scalar = radius_scalar;
+        self.update_radius_scaled();
+    }
+
+    fn update_radius_scaled(&mut self) {
+        *self.radius_scaled =
+            (*self.radius * *self.radius_scalar * self.radii_scalar_all * VISUAL_SCALAR) as f32;
     }
 }
 
 #[derive(Default, Debug)]
 pub struct Bodies {
+    // all body settings
+    pub tick_rate: f64,
+    pub sub_tick_rate: usize,
+    pub time_scalar: f64,
+    pub gravity_scalar: f64,
+    radii_scalar_all: f64,
+    // body names + indices sorted
     indices_insertion_order: OrderedHashMap<String, usize>,
     indices_sorted: BTreeMap<String, usize>,
+    // body real values
     names: Vec<String>,
     positions_x: Vec<f64>,
     positions_y: Vec<f64>,
@@ -69,15 +194,25 @@ pub struct Bodies {
     masses: Vec<f64>,
     radii: Vec<f64>,
     luminosities: Vec<f64>,
+    // individual body settings
+    radii_scalars: Vec<f64>,
+    // body internal
+    g_masses: Vec<f64>,
+    radii_scaled: Vec<f32>,
 }
 
 impl Bodies {
     pub fn new() -> Self {
-        Bodies::default()
+        let mut bodies = Bodies::default();
+        bodies.tick_rate = 100.0;
+        bodies.sub_tick_rate = 2;
+        bodies.time_scalar = 86400.0;
+        bodies.gravity_scalar = 1.0;
+        bodies
     }
 
     #[allow(dead_code)]
-    pub fn bodies_unsorted<'a>(&'a mut self) -> impl Iterator<Item = BodyRef<'a>> {
+    pub fn bodies<'a>(&'a mut self) -> impl Iterator<Item = BodyRef<'a>> {
         itertools::izip!(
             &self.names,
             &mut self.positions_x,
@@ -95,8 +230,16 @@ impl Bodies {
             &mut self.masses,
             &mut self.radii,
             &mut self.luminosities,
+            &mut self.radii_scalars,
+            &mut self.g_masses,
+            &mut self.radii_scaled,
         )
         .map(|fields| BodyRef {
+            tick_rate: &self.tick_rate,
+            sub_tick_rate: &self.sub_tick_rate,
+            time_scalar: &self.time_scalar,
+            gravity_scalar: &self.gravity_scalar,
+            radii_scalar_all: &self.radii_scalar_all,
             name: fields.0,
             position: (fields.1, fields.2, fields.3),
             velocity: (fields.4, fields.5, fields.6),
@@ -105,7 +248,20 @@ impl Bodies {
             mass: fields.13,
             radius: fields.14,
             luminosity: fields.15,
+            radius_scalar: fields.16,
+            g_mass: fields.17,
+            radius_scaled: fields.18,
         })
+    }
+
+    #[allow(dead_code)]
+    pub fn sort_bodies_by_insertion(&mut self) {
+        todo!()
+    }
+
+    #[allow(dead_code)]
+    pub fn sort_bodies_by_name(&mut self) {
+        todo!()
     }
 
     #[allow(dead_code)]
@@ -116,8 +272,13 @@ impl Bodies {
         Ok(self.get_body_by_index(*index))
     }
 
-    pub fn get_body_by_index(&mut self, index: usize) -> BodyRef<'_> {
+    fn get_body_by_index(&mut self, index: usize) -> BodyRef<'_> {
         BodyRef {
+            tick_rate: &self.tick_rate,
+            sub_tick_rate: &self.sub_tick_rate,
+            time_scalar: &self.time_scalar,
+            gravity_scalar: &self.gravity_scalar,
+            radii_scalar_all: &self.radii_scalar_all,
             name: &self.names[index],
             position: (
                 &mut self.positions_x[index],
@@ -142,6 +303,9 @@ impl Bodies {
             mass: &mut self.masses[index],
             radius: &mut self.radii[index],
             luminosity: &mut self.luminosities[index],
+            g_mass: &mut self.g_masses[index],
+            radius_scaled: &mut self.radii_scaled[index],
+            radius_scalar: &mut self.radii_scalars[index],
         }
     }
 
@@ -152,6 +316,90 @@ impl Bodies {
         for body in stream {
             self.add_body(body?)?;
         }
+        Ok(())
+    }
+
+    pub fn add_body(&mut self, body: Body) -> Result<(), Box<dyn Error>> {
+        if self.indices_insertion_order.contains_key(&body.name) {
+            return Err(format!("body by name {} already in universe", body.name).into());
+        };
+        self.indices_insertion_order
+            .insert(body.name.clone(), self.names.len());
+        self.indices_sorted
+            .insert(body.name.clone(), self.names.len());
+        self.names.push(body.name);
+        self.positions_x.push(body.position.0);
+        self.positions_y.push(body.position.1);
+        self.positions_z.push(body.position.2);
+        self.vels_x.push(body.velocity.0);
+        self.vels_y.push(body.velocity.1);
+        self.vels_z.push(body.velocity.2);
+        self.rots_theta.push(body.rotation.0);
+        self.rots_phi.push(body.rotation.1);
+        self.rots_psi.push(body.rotation.2);
+        self.rot_vels_theta.push(body.rotation_velocity.0);
+        self.rot_vels_phi.push(body.rotation_velocity.1);
+        self.rot_vels_psi.push(body.rotation_velocity.2);
+        self.masses.push(body.mass);
+        self.radii.push(body.radius);
+        self.luminosities.push(body.luminosity);
+        self.radii_scalars.push(1.0);
+        self.g_masses.push(body.mass * G * self.gravity_scalar);
+        self.radii_scaled
+            .push((body.radius * self.radii_scalar_all * VISUAL_SCALAR) as f32);
+        Ok(())
+    }
+
+    #[allow(dead_code)]
+    pub fn remove_body(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
+        let Some(index) = self.indices_insertion_order.get(name) else {
+            return Err(format!("body by name {} not found", name).into());
+        };
+        let index: usize = *index;
+        self.indices_insertion_order.remove(name);
+        self.indices_sorted.remove(name);
+        if index == self.names.len() - 1 {
+            self.names.pop();
+            self.positions_x.pop();
+            self.positions_y.pop();
+            self.positions_z.pop();
+            self.vels_x.pop();
+            self.vels_y.pop();
+            self.vels_z.pop();
+            self.rots_theta.pop();
+            self.rots_phi.pop();
+            self.rots_psi.pop();
+            self.rot_vels_theta.pop();
+            self.rot_vels_phi.pop();
+            self.rot_vels_psi.pop();
+            self.masses.pop();
+            self.radii.pop();
+            self.luminosities.pop();
+            self.radii_scalars.pop();
+            self.g_masses.pop();
+            self.radii_scaled.pop();
+            return Ok(());
+        }
+        const UNRCHBL: &str = "this should be unreachable";
+        self.names[index] = self.names.pop().expect(UNRCHBL);
+        self.positions_x[index] = self.positions_x.pop().expect(UNRCHBL);
+        self.positions_y[index] = self.positions_y.pop().expect(UNRCHBL);
+        self.positions_z[index] = self.positions_z.pop().expect(UNRCHBL);
+        self.vels_x[index] = self.vels_x.pop().expect(UNRCHBL);
+        self.vels_y[index] = self.vels_y.pop().expect(UNRCHBL);
+        self.vels_z[index] = self.vels_z.pop().expect(UNRCHBL);
+        self.rots_theta[index] = self.rots_theta.pop().expect(UNRCHBL);
+        self.rots_phi[index] = self.rots_phi.pop().expect(UNRCHBL);
+        self.rots_psi[index] = self.rots_psi.pop().expect(UNRCHBL);
+        self.rot_vels_theta[index] = self.rot_vels_theta.pop().expect(UNRCHBL);
+        self.rot_vels_phi[index] = self.rot_vels_phi.pop().expect(UNRCHBL);
+        self.rot_vels_psi[index] = self.rot_vels_psi.pop().expect(UNRCHBL);
+        self.masses[index] = self.masses.pop().expect(UNRCHBL);
+        self.radii[index] = self.radii.pop().expect(UNRCHBL);
+        self.luminosities[index] = self.luminosities.pop().expect(UNRCHBL);
+        self.radii_scalars[index] = self.radii_scalars.pop().expect(UNRCHBL);
+        self.g_masses[index] = self.g_masses.pop().expect(UNRCHBL);
+        self.radii_scaled[index] = self.radii_scaled.pop().expect(UNRCHBL);
         Ok(())
     }
 
@@ -175,79 +423,8 @@ impl Bodies {
         self.masses.clear();
         self.radii.clear();
         self.luminosities.clear();
-    }
-
-    pub fn add_body(&mut self, body: Body) -> Result<(), Box<dyn Error>> {
-        if self.indices_insertion_order.contains_key(&body.name) {
-            return Err(format!("body by name {} already in universe", body.name).into());
-        };
-        self.indices_insertion_order
-            .insert(body.name.clone(), self.positions_x.len());
-        self.indices_sorted
-            .insert(body.name.clone(), self.positions_x.len());
-        self.names.push(body.name);
-        self.positions_x.push(body.position.0);
-        self.positions_y.push(body.position.1);
-        self.positions_z.push(body.position.2);
-        self.vels_x.push(body.velocity.0);
-        self.vels_y.push(body.velocity.1);
-        self.vels_z.push(body.velocity.2);
-        self.rots_theta.push(body.rotation.0);
-        self.rots_phi.push(body.rotation.1);
-        self.rots_psi.push(body.rotation.2);
-        self.rot_vels_theta.push(body.rotation_velocity.0);
-        self.rot_vels_phi.push(body.rotation_velocity.1);
-        self.rot_vels_psi.push(body.rotation_velocity.2);
-        self.masses.push(body.mass);
-        self.radii.push(body.radius);
-        self.luminosities.push(body.luminosity);
-        Ok(())
-    }
-
-    #[allow(dead_code)]
-    pub fn remove_body(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
-        let Some(index) = self.indices_insertion_order.get(name) else {
-            return Err(format!("body by name {} not found", name).into());
-        };
-        let index: usize = *index;
-        self.indices_insertion_order.remove(name);
-        self.indices_sorted.remove(name);
-        if index == self.positions_x.len() - 1 {
-            self.names.pop();
-            self.positions_x.pop();
-            self.positions_y.pop();
-            self.positions_z.pop();
-            self.vels_x.pop();
-            self.vels_y.pop();
-            self.vels_z.pop();
-            self.rots_theta.pop();
-            self.rots_phi.pop();
-            self.rots_psi.pop();
-            self.rot_vels_theta.pop();
-            self.rot_vels_phi.pop();
-            self.rot_vels_psi.pop();
-            self.masses.pop();
-            self.radii.pop();
-            self.luminosities.pop();
-            return Ok(());
-        }
-        const UNRCHBL: &str = "this should be unreachable";
-        self.names[index] = self.names.pop().expect(UNRCHBL);
-        self.positions_x[index] = self.positions_x.pop().expect(UNRCHBL);
-        self.positions_y[index] = self.positions_y.pop().expect(UNRCHBL);
-        self.positions_z[index] = self.positions_z.pop().expect(UNRCHBL);
-        self.vels_x[index] = self.vels_x.pop().expect(UNRCHBL);
-        self.vels_y[index] = self.vels_y.pop().expect(UNRCHBL);
-        self.vels_z[index] = self.vels_z.pop().expect(UNRCHBL);
-        self.rots_theta[index] = self.rots_theta.pop().expect(UNRCHBL);
-        self.rots_phi[index] = self.rots_phi.pop().expect(UNRCHBL);
-        self.rots_psi[index] = self.rots_psi.pop().expect(UNRCHBL);
-        self.rot_vels_theta[index] = self.rot_vels_theta.pop().expect(UNRCHBL);
-        self.rot_vels_phi[index] = self.rot_vels_phi.pop().expect(UNRCHBL);
-        self.rot_vels_psi[index] = self.rot_vels_psi.pop().expect(UNRCHBL);
-        self.masses[index] = self.masses.pop().expect(UNRCHBL);
-        self.radii[index] = self.radii.pop().expect(UNRCHBL);
-        self.luminosities[index] = self.luminosities.pop().expect(UNRCHBL);
-        Ok(())
+        self.radii_scalars.clear();
+        self.g_masses.clear();
+        self.radii_scaled.clear();
     }
 }
