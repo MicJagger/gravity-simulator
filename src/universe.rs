@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::{sync::Mutex, time::Duration};
 
 use crate::{bodies::Bodies, camera::Camera};
 
@@ -15,6 +15,17 @@ impl Universe {
         Universe {
             bodies_mutex: Mutex::new(Bodies::new()),
             camera_mutex: Mutex::new(Camera::new()),
+        }
+    }
+
+    pub fn run_tick(&self) {
+        {
+            let mut bodies = self.bodies_mutex.lock().unwrap();
+            let full_tick_time = Duration::from_secs_f64(1.0 / bodies.tick_rate);
+            let elapsed_time = bodies.tick();
+            if full_tick_time > elapsed_time {
+                spin_sleep::sleep(full_tick_time - elapsed_time);
+            }
         }
     }
 }

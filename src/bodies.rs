@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, error::Error, fs::File, io::BufReader};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs::File,
+    io::BufReader,
+    time::{Duration, Instant},
+};
 
 use ordered_hash_map::OrderedHashMap;
 use serde::Deserialize;
@@ -59,11 +65,7 @@ pub struct BodyRef<'a> {
 #[allow(dead_code)]
 impl<'a> BodyRef<'a> {
     pub fn name(&self) -> &'a String {
-        &self.name
-    }
-
-    pub fn set_name(&mut self, name: &String) {
-        todo!()
+        self.name
     }
 
     /// x, y, z in meters
@@ -160,6 +162,19 @@ impl<'a> BodyRef<'a> {
         self.update_radius_scaled();
     }
 
+    pub fn clone(&self) -> Body {
+        Body {
+            name: self.name.clone(),
+            position: self.position(),
+            velocity: self.velocity(),
+            rotation: self.rotation(),
+            rotation_velocity: self.rotation_velocity(),
+            mass: self.mass(),
+            radius: self.radius(),
+            luminosity: self.luminosity(),
+        }
+    }
+
     fn update_radius_scaled(&mut self) {
         *self.radius_scaled =
             (*self.radius * *self.radius_scalar * self.radii_scalar_all * VISUAL_SCALAR) as f32;
@@ -203,12 +218,14 @@ pub struct Bodies {
 
 impl Bodies {
     pub fn new() -> Self {
-        let mut bodies = Bodies::default();
-        bodies.tick_rate = 100.0;
-        bodies.sub_tick_rate = 2;
-        bodies.time_scalar = 86400.0;
-        bodies.gravity_scalar = 1.0;
-        bodies
+        Bodies {
+            tick_rate: 100.0,
+            sub_tick_rate: 4,
+            time_scalar: 86400.0,
+            gravity_scalar: 1.0,
+            radii_scalar_all: 1.0,
+            ..Default::default()
+        }
     }
 
     #[allow(dead_code)]
@@ -426,5 +443,67 @@ impl Bodies {
         self.radii_scalars.clear();
         self.g_masses.clear();
         self.radii_scaled.clear();
+    }
+
+    pub fn tick(&mut self) -> Duration {
+        let start = Instant::now();
+        let time_span = self.time_scalar / self.tick_rate / self.sub_tick_rate as f64;
+        for _ in 0..self.sub_tick_rate {
+            self.exert_gravity(time_span);
+            self.update_positions(time_span);
+        }
+        Instant::now() - start
+    }
+
+    fn exert_gravity(&mut self, time_elapsed: f64) {
+        for ((x1, x), (y1, y), (z1, z), (vx1, vx), (vy1, vy), (vz1, vz), (g_mass1, g_mass)) in itertools::izip!(
+            self.positions_x.split_first(),
+            self.positions_y.split_first(),
+            self.positions_z.split_first(),
+            self.vels_x.split_first_mut(),
+            self.vels_y.split_first_mut(),
+            self.vels_z.split_first_mut(),
+            self.g_masses.split_first(),
+        ) {
+            for (x2, y2, z2, vx2, vy2, vz2, g_mass2) in
+                itertools::izip!(x, y, z, vx, vy, vz, g_mass)
+            {
+                let r_squared = (x2 - x1).powi(2) + (y2 - y1).powi(2) + (z2 - z1).powi(2);
+                let r_reciprocal = 1.0 / r_squared.sqrt().powi(3);
+                *vx1 += g_mass2 * (x2 - x1) * r_reciprocal * time_elapsed;
+                *vy1 += g_mass2 * (y2 - y1) * r_reciprocal * time_elapsed;
+                *vz1 += g_mass2 * (z2 - z1) * r_reciprocal * time_elapsed;
+                *vx2 += g_mass1 * (x1 - x2) * r_reciprocal * time_elapsed;
+                *vy2 += g_mass1 * (y1 - y2) * r_reciprocal * time_elapsed;
+                *vz2 += g_mass1 * (z1 - z2) * r_reciprocal * time_elapsed;
+            }
+        }
+    }
+
+    fn update_positions(&mut self, time_elapsed: f64) {
+        for (x, y, z, vx, vy, vz) in itertools::izip!(
+            &mut self.positions_x,
+            &mut self.positions_y,
+            &mut self.positions_z,
+            &self.vels_x,
+            &self.vels_y,
+            &self.vels_z
+        ) {
+            *x += *vx * time_elapsed;
+            *y += *vy * time_elapsed;
+            *z += *vz * time_elapsed;
+        }
+        for (theta, phi, psi, vtheta, vphi, vpsi) in itertools::izip!(
+            &mut self.rots_theta,
+            &mut self.rots_phi,
+            &mut self.rots_psi,
+            &self.rot_vels_theta,
+            &self.rot_vels_phi,
+            &self.rot_vels_psi
+        ) {
+            *theta = ((*vtheta * time_elapsed as f32) + *theta) % 360.0;
+            *phi = ((*vphi * time_elapsed as f32) + *phi) % 360.0;
+            *psi = ((*vpsi * time_elapsed as f32) + *psi) % 360.0;
+        }
     }
 }
