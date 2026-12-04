@@ -5,9 +5,10 @@ use std::{
 
 use sdl3::{EventPump, event::Event};
 
-use crate::{StopReason, state::State, universe::Universe, vertices::Vertices};
+use crate::{StopReason, state::State, universe::Universe};
 
 pub struct Window<'a> {
+    size: (u32, u32),
     event_pump: EventPump,
     state: State<'a>,
 }
@@ -24,19 +25,22 @@ impl<'a> Window<'a> {
             .unwrap();
         let state = pollster::block_on(State::new(window, size));
         let event_pump = sdl_context.event_pump().unwrap();
-        Window { event_pump, state }
+        Window {
+            size,
+            event_pump,
+            state,
+        }
     }
 
     pub fn run_frame(&mut self, universe: &Arc<Universe>) -> Result<(), StopReason> {
-        const FRAMETIME_TARGET: i64 = 1_000_000_000i64 / 60;
+        const FRAMETIME_TARGET: Duration = Duration::from_nanos(1_000_000_000u64 / 60);
         let start = Instant::now();
         self.handle_input(universe)?;
-        let vertices = Vertices::new();
-        self.render(&vertices);
-        let end = Instant::now();
-        let frame_time = (end - start).as_nanos() as i64;
-        if FRAMETIME_TARGET - frame_time >= 0 {
-            spin_sleep::sleep(Duration::new(0, (FRAMETIME_TARGET - frame_time) as u32));
+        let (uniforms, vertices) = universe.generate_vertices(self.size, 75.0);
+        self.state.render(&uniforms, &vertices);
+        let frame_time = Instant::now() - start;
+        if FRAMETIME_TARGET > frame_time {
+            spin_sleep::sleep(FRAMETIME_TARGET - frame_time);
         };
         Ok(())
     }
@@ -50,9 +54,5 @@ impl<'a> Window<'a> {
             }
         }
         Ok(())
-    }
-
-    pub fn render(&mut self, vertices: &Vertices) {
-        self.state.render(vertices);
     }
 }

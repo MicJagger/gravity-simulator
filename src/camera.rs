@@ -2,21 +2,21 @@ use crate::universe;
 
 pub struct Camera {
     /// x, y, z in meters
-    position: (f64, f64, f64),
+    pub position: (f64, f64, f64),
     /// in meters/second
-    speed: f64,
+    pub speed: f64,
     /// theta, phi, psi in degrees
-    rotation: (f32, f32, f32),
-    /// conversion from mouse displacement to _
-    sensitivity: f32,
+    pub rotation: (f32, f32, f32),
+    /// conversion from mouse displacement to degrees
+    pub sensitivity: f32,
 }
 
 impl Camera {
     pub fn new() -> Self {
         Camera {
-            position: (0.0, 0.0, 0.0),
+            position: (universe::C * -120.0, universe::C * 0.0, universe::C * 60.0),
             speed: universe::C * 64.0,
-            rotation: (0.0, 0.0, 0.0),
+            rotation: (0.0, 90.0, 0.0),
             sensitivity: 1.0,
         }
     }

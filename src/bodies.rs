@@ -10,7 +10,12 @@ use ordered_hash_map::OrderedHashMap;
 use serde::Deserialize;
 use serde_json::Deserializer;
 
-use crate::universe::C;
+use crate::{
+    camera::Camera,
+    uniforms::Uniforms,
+    universe::C,
+    vertices::{Vertex, Vertices},
+};
 
 /// gravitational constant G in (meters^3)/(kilograms*seconds^2)
 const G: f64 = 6.6743015e-11;
@@ -187,7 +192,7 @@ pub struct Bodies {
     pub tick_rate: f64,
     pub sub_tick_rate: usize,
     pub time_scalar: f64,
-    pub gravity_scalar: f64,
+    gravity_scalar: f64,
     radii_scalar_all: f64,
     // body names + indices sorted
     indices_insertion_order: OrderedHashMap<String, usize>,
@@ -225,6 +230,34 @@ impl Bodies {
             gravity_scalar: 1.0,
             radii_scalar_all: 1.0,
             ..Default::default()
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn gravity_scalar(&self) -> f64 {
+        self.gravity_scalar
+    }
+
+    #[allow(dead_code)]
+    pub fn set_gravity_scalar(&mut self, gravity_scalar: f64) {
+        self.gravity_scalar = gravity_scalar;
+        for (mass, g_mass) in itertools::izip!(&self.masses, &mut self.g_masses) {
+            *g_mass = *mass * G * gravity_scalar;
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn radii_scalar_all(&self) -> f64 {
+        self.radii_scalar_all
+    }
+
+    #[allow(dead_code)]
+    pub fn set_radii_scalar_all(&mut self, radii_scalar_all: f64) {
+        self.radii_scalar_all = radii_scalar_all;
+        for (radius, radius_scalar, radius_scaled) in
+            itertools::izip!(&self.radii, &self.radii_scalars, &mut self.radii_scaled)
+        {
+            *radius_scaled = (*radius * radii_scalar_all * *radius_scalar * VISUAL_SCALAR) as f32
         }
     }
 
@@ -505,5 +538,67 @@ impl Bodies {
             *phi = ((*vphi * time_elapsed as f32) + *phi) % 360.0;
             *psi = ((*vpsi * time_elapsed as f32) + *psi) % 360.0;
         }
+    }
+
+    pub fn generate_vertices(
+        &self,
+        camera: &Camera,
+        window_size: (u32, u32),
+        fov: f32,
+    ) -> (Uniforms, Vertices) {
+        let aspect_ratio = (window_size.0 as f32) / (window_size.1 as f32);
+        let uniforms = Uniforms::new(aspect_ratio, fov, camera);
+        let mut vertices = Vertices::new();
+        // TODO: later decide on a good preallocation amount
+        vertices.vertices = Vec::with_capacity(self.names.len());
+        for (x, y, z, radius) in itertools::izip!(
+            &self.positions_x,
+            &self.positions_y,
+            &self.positions_z,
+            &self.radii_scaled
+        ) {
+            // TODO: add VISUAL_SCALAR precalculating to camera position, rewrite this expression to (a * b) + c
+            let offset_x = (VISUAL_SCALAR * (x - camera.position.0)) as f32;
+            let offset_y = (VISUAL_SCALAR * (y - camera.position.1)) as f32;
+            let offset_z = (VISUAL_SCALAR * (z - camera.position.2)) as f32;
+            // TODO: actually use pre-constructed spheres/ellipsoids instead of this temp test
+            let vertex = Vertex {
+                position: [offset_x + radius, offset_y, offset_z],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+            let vertex = Vertex {
+                position: [offset_x, offset_y, offset_z + radius],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+            let vertex = Vertex {
+                position: [offset_x, offset_y + radius, offset_z],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+            let vertex = Vertex {
+                position: [offset_x - radius, offset_y, offset_z],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+            let vertex = Vertex {
+                position: [offset_x, offset_y, offset_z - radius],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+            let vertex = Vertex {
+                position: [offset_x, offset_y - radius, offset_z],
+                color: [1.0, 1.0, 1.0],
+                uv: [0.0, 0.0],
+            };
+            vertices.vertices.push(vertex);
+        }
+        (uniforms, vertices)
     }
 }

@@ -1,21 +1,21 @@
 use bytemuck::{Pod, Zeroable};
 
-pub struct Vertices {
-    pub vertices: Vec<Vertex>,
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub uv: [f32; 2],
 }
 
-#[repr(C)]
-#[derive(Copy, Clone, Debug, Pod, Zeroable)]
-pub struct Vertex {
-    position: [f32; 3],
-    color: [f32; 3],
-    uv: [f32; 2],
+pub struct Vertices {
+    pub vertices: Vec<Vertex>,
 }
 
 impl Vertices {
     pub fn new() -> Self {
         Vertices {
-            vertices: VERTICES.to_vec(),
+            vertices: Vec::new(),
         }
     }
 
@@ -43,36 +43,3 @@ impl Vertices {
         }
     }
 }
-
-const VERTICES: &[Vertex] = &[
-    Vertex {
-        position: [0.0, 0.5, 0.0],
-        color: [1.0, 0.0, 0.0],
-        uv: [0.0, 0.0],
-    },
-    Vertex {
-        position: [-0.5, -0.5, 0.0],
-        color: [0.0, 1.0, 0.0],
-        uv: [0.0, 0.0],
-    },
-    Vertex {
-        position: [0.5, -0.5, 0.0],
-        color: [0.0, 0.0, 1.0],
-        uv: [0.0, 0.0],
-    },
-    Vertex {
-        position: [-0.8, 0.8, 0.0],
-        color: [1.0, 0.0, 0.0],
-        uv: [0.0, 0.0],
-    },
-    Vertex {
-        position: [-0.9, -0.6, 0.0],
-        color: [0.0, 1.0, 0.0],
-        uv: [0.0, 0.0],
-    },
-    Vertex {
-        position: [-0.4, -0.1, 0.0],
-        color: [0.0, 0.0, 1.0],
-        uv: [0.0, 0.0],
-    },
-];

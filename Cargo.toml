@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 bytemuck = "1.25.2"
 env_logger = "0.11.11"
+glam = { version = "0.34.3", features = ["bytemuck"] }
 itertools = "0.15.0"
 ordered_hash_map = "0.6.1"
 pollster = "1.0.2"

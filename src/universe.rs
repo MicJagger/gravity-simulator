@@ -1,31 +1,40 @@
 use std::{sync::Mutex, time::Duration};
 
-use crate::{bodies::Bodies, camera::Camera};
+use crate::{bodies::Bodies, camera::Camera, uniforms::Uniforms, vertices::Vertices};
 
 /// speed of causality c in meters/second
 pub const C: f64 = 299792458.0;
 
 pub struct Universe {
     pub bodies_mutex: Mutex<Bodies>,
-    pub camera_mutex: Mutex<Camera>,
+    pub camera: Camera,
 }
 
 impl Universe {
     pub fn new() -> Self {
         Universe {
             bodies_mutex: Mutex::new(Bodies::new()),
-            camera_mutex: Mutex::new(Camera::new()),
+            camera: Camera::new(),
         }
     }
 
     pub fn run_tick(&self) {
-        {
+        let (full_tick_time, elapsed_time) = {
             let mut bodies = self.bodies_mutex.lock().unwrap();
-            let full_tick_time = Duration::from_secs_f64(1.0 / bodies.tick_rate);
-            let elapsed_time = bodies.tick();
-            if full_tick_time > elapsed_time {
-                spin_sleep::sleep(full_tick_time - elapsed_time);
-            }
+            (
+                Duration::from_secs_f64(1.0 / bodies.tick_rate),
+                bodies.tick(),
+            )
+        };
+        if full_tick_time > elapsed_time {
+            spin_sleep::sleep(full_tick_time - elapsed_time);
         }
+    }
+
+    pub fn generate_vertices(&self, window_size: (u32, u32), fov: f32) -> (Uniforms, Vertices) {
+        self.bodies_mutex
+            .lock()
+            .unwrap()
+            .generate_vertices(&self.camera, window_size, fov)
     }
 }
