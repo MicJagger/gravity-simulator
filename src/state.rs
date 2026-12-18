@@ -2,7 +2,7 @@ use std::fs;
 
 use wgpu::{
     BindGroup, Buffer,
-    rwh::{HasDisplayHandle, HasWindowHandle},
+    rwh::{RawDisplayHandle, RawWindowHandle},
     util::DeviceExt,
 };
 
@@ -16,19 +16,22 @@ pub struct State<'a> {
     uniform_buffer: Buffer,
     uniform_bind_group: BindGroup,
     render_pipeline: wgpu::RenderPipeline,
-    _window: sdl3::video::Window,
 }
 
 impl<'a> State<'a> {
-    pub async fn new(window: sdl3::video::Window, size: (u32, u32)) -> State<'a> {
+    pub async fn new(
+        raw_display_handle: RawDisplayHandle,
+        raw_window_handle: RawWindowHandle,
+        size: (u32, u32),
+    ) -> State<'a> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: Some(window.display_handle().unwrap().as_raw()),
-                raw_window_handle: window.window_handle().unwrap().as_raw(),
+                raw_display_handle: Some(raw_display_handle),
+                raw_window_handle,
             })
         }
         .expect("failed to create wgpu surface");
@@ -154,7 +157,6 @@ impl<'a> State<'a> {
             uniform_buffer,
             uniform_bind_group,
             render_pipeline,
-            _window: window,
         }
     }
 

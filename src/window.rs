@@ -3,14 +3,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sdl3::{EventPump, event::Event};
+use sdl3::{EventPump, Sdl, event::Event, keyboard::Keycode};
+use sdl3_sys::timer::SDL_GetTicksNS;
+use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
-use crate::{StopReason, state::State, universe::Universe};
+use crate::{StopReason, input::Input, state::State, universe::Universe};
 
 pub struct Window<'a> {
+    _sdl_context: Sdl,
+    window: sdl3::video::Window,
     size: (u32, u32),
-    event_pump: EventPump,
     state: State<'a>,
+    event_pump: EventPump,
+    input: Input,
 }
 
 impl<'a> Window<'a> {
@@ -23,20 +28,25 @@ impl<'a> Window<'a> {
             .metal_view()
             .build()
             .unwrap();
-        let state = pollster::block_on(State::new(window, size));
+        let raw_display_handle = window.display_handle().unwrap().as_raw();
+        let raw_window_handle = window.window_handle().unwrap().as_raw();
+        let state = pollster::block_on(State::new(raw_display_handle, raw_window_handle, size));
         let event_pump = sdl_context.event_pump().unwrap();
         Window {
+            _sdl_context: sdl_context,
+            window,
             size,
-            event_pump,
             state,
+            event_pump,
+            input: Input::new(),
         }
     }
 
     pub fn run_frame(&mut self, universe: &Arc<Universe>) -> Result<(), StopReason> {
         const FRAMETIME_TARGET: Duration = Duration::from_nanos(1_000_000_000u64 / 60);
         let start = Instant::now();
-        self.handle_input(universe)?;
-        let (uniforms, vertices) = universe.generate_vertices(self.size, 75.0);
+        self.handle_inputs(universe)?;
+        let (uniforms, vertices) = universe.generate_render_data(self.size, 75.0);
         self.state.render(&uniforms, &vertices);
         let frame_time = Instant::now() - start;
         if FRAMETIME_TARGET > frame_time {
@@ -45,14 +55,26 @@ impl<'a> Window<'a> {
         Ok(())
     }
 
-    fn handle_input(&mut self, universe: &Arc<Universe>) -> Result<(), StopReason> {
-        for event in self.event_pump.poll_iter() {
+    pub fn handle_inputs(&mut self, universe: &Arc<Universe>) -> Result<(), StopReason> {
+        let events: Vec<Event> = self.event_pump.poll_iter().collect();
+        for event in &events {
             match event {
                 Event::Quit { .. } => return Err(StopReason::Quit),
-                Event::KeyDown { .. } | Event::KeyUp { .. } => (),
-                _ => {}
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    ..
+                } => unsafe {
+                    sdl3_sys::mouse::SDL_SetWindowRelativeMouseMode(self.window.raw(), false);
+                },
+                Event::MouseButtonDown { .. } => unsafe {
+                    sdl3_sys::mouse::SDL_SetWindowRelativeMouseMode(self.window.raw(), true);
+                },
+                _ => (),
             }
         }
+        let camera = &mut *universe.camera();
+        let now_ns = unsafe { SDL_GetTicksNS() };
+        self.input.process_inputs(events, now_ns, universe, camera);
         Ok(())
     }
 }

@@ -1,5 +1,6 @@
 mod bodies;
 mod camera;
+mod input;
 mod state;
 mod uniforms;
 mod universe;
