@@ -489,18 +489,39 @@ impl Bodies {
     }
 
     fn exert_gravity(&mut self, time_elapsed: f64) {
-        for ((x1, x), (y1, y), (z1, z), (vx1, vx), (vy1, vy), (vz1, vz), (g_mass1, g_mass)) in itertools::izip!(
-            self.positions_x.split_first(),
-            self.positions_y.split_first(),
-            self.positions_z.split_first(),
-            self.vels_x.split_first_mut(),
-            self.vels_y.split_first_mut(),
-            self.vels_z.split_first_mut(),
-            self.g_masses.split_first(),
+        let mut positions_x = self.positions_x.as_slice();
+        let mut positions_y = self.positions_y.as_slice();
+        let mut positions_z = self.positions_z.as_slice();
+        let mut vels_x = self.vels_x.as_mut_slice();
+        let mut vels_y = self.vels_y.as_mut_slice();
+        let mut vels_z = self.vels_z.as_mut_slice();
+        let mut g_masses = self.g_masses.as_slice();
+        while let (
+            Some((x1, rem_x)),
+            Some((y1, rem_y)),
+            Some((z1, rem_z)),
+            Some((vx1, rem_vx)),
+            Some((vy1, rem_vy)),
+            Some((vz1, rem_vz)),
+            Some((g_mass1, rem_g_mass)),
+        ) = (
+            positions_x.split_first(),
+            positions_y.split_first(),
+            positions_z.split_first(),
+            vels_x.split_first_mut(),
+            vels_y.split_first_mut(),
+            vels_z.split_first_mut(),
+            g_masses.split_first(),
         ) {
-            for (x2, y2, z2, vx2, vy2, vz2, g_mass2) in
-                itertools::izip!(x, y, z, vx, vy, vz, g_mass)
-            {
+            for (x2, y2, z2, vx2, vy2, vz2, g_mass2) in itertools::izip!(
+                rem_x,
+                rem_y,
+                rem_z,
+                rem_vx.iter_mut(),
+                rem_vy.iter_mut(),
+                rem_vz.iter_mut(),
+                rem_g_mass
+            ) {
                 let r_squared = (x2 - x1).powi(2) + (y2 - y1).powi(2) + (z2 - z1).powi(2);
                 let r_reciprocal = 1.0 / r_squared.sqrt().powi(3);
                 *vx1 += g_mass2 * (x2 - x1) * r_reciprocal * time_elapsed;
@@ -510,6 +531,13 @@ impl Bodies {
                 *vy2 += g_mass1 * (y1 - y2) * r_reciprocal * time_elapsed;
                 *vz2 += g_mass1 * (z1 - z2) * r_reciprocal * time_elapsed;
             }
+            positions_x = rem_x;
+            positions_y = rem_y;
+            positions_z = rem_z;
+            vels_x = rem_vx;
+            vels_y = rem_vy;
+            vels_z = rem_vz;
+            g_masses = rem_g_mass;
         }
     }
 
