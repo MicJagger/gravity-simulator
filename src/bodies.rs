@@ -572,10 +572,9 @@ impl Bodies {
         &self,
         camera: &Camera,
         window_size: (u32, u32),
-        fov: f32,
     ) -> (Uniforms, Vertices) {
         let aspect_ratio = (window_size.0 as f32) / (window_size.1 as f32);
-        let uniforms = Uniforms::new(aspect_ratio, fov, camera);
+        let uniforms = Uniforms::new(aspect_ratio, camera.fov, camera);
         let mut vertices = Vertices::new();
         // TODO: later decide on a good preallocation amount
         vertices.vertices = Vec::with_capacity(self.names.len());

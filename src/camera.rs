@@ -7,8 +7,9 @@ pub struct Camera {
     pub speed: f64,
     /// theta, phi, psi in degrees
     pub rotation: (f32, f32, f32),
-    /// conversion from mouse displacement to degrees
+    /// scalar from mouse displacement to degrees
     pub sensitivity: f32,
+    pub fov: f32,
 }
 
 impl Camera {
@@ -18,6 +19,7 @@ impl Camera {
             speed: universe::C * 64.0,
             rotation: (0.0, 90.0, 0.0),
             sensitivity: 1.0,
+            fov: 75.0,
         }
     }
 }

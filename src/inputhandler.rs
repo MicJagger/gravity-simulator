@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 use sdl3::{
     event::Event,
@@ -8,57 +8,61 @@ use sdl3::{
 
 use crate::{camera::Camera, universe::Universe};
 
-pub struct Input {
+pub struct InputHandler {
+    events: Vec<(Event, Instant)>,
     key_bindings: HashMap<Keycode, Action>,
     mouse_button_bindings: HashMap<MouseButton, Action>,
     mouse_wheel_bindings: HashMap<MouseWheel, Action>,
     relative_mouse: bool,
     held_movement: (f32, f32, f32),
-    held_movement_last_time: u64,
+    held_movement_last_time: Instant,
 }
 
-impl Input {
-    pub fn new() -> Input {
+impl InputHandler {
+    pub fn new() -> InputHandler {
         let (key_bindings, mouse_button_bindings, mouse_wheel_bindings) =
-            Input::get_default_bindings();
-        Input {
+            InputHandler::get_default_bindings();
+        InputHandler {
+            events: Vec::new(),
             key_bindings,
             mouse_button_bindings,
             mouse_wheel_bindings,
             relative_mouse: false,
             held_movement: (0.0, 0.0, 0.0),
-            held_movement_last_time: 0,
+            held_movement_last_time: Instant::now(),
         }
     }
 
-    pub fn process_inputs(
-        &mut self,
-        events: Vec<Event>,
-        frame_end_ns: u64,
-        universe: &Arc<Universe>,
-        camera: &mut Camera,
-    ) {
-        for event in events {
-            match event {
-                Event::KeyDown { .. } => self.handle_key_down(&event, universe, camera),
-                Event::KeyUp { .. } => self.handle_key_up(&event, universe, camera),
-                Event::MouseButtonDown { .. } => self.handle_mouse_down(&event, universe, camera),
-                Event::MouseButtonUp { .. } => self.handle_mouse_up(&event, universe, camera),
-                Event::MouseWheel { .. } => self.handle_mouse_wheel(&event, universe, camera),
-                Event::MouseMotion { .. } => self.handle_mouse_motion(&event, universe, camera),
+    pub fn intake_inputs(&mut self, events: &[(Event, Instant)]) {
+        self.events.extend_from_slice(events);
+    }
+
+    pub fn process_inputs(&mut self, universe: &Arc<Universe>) {
+        let camera = &mut *universe.camera();
+        let events = std::mem::take(&mut self.events);
+        for event in &events {
+            match event.0 {
+                Event::KeyDown { .. } => self.handle_key_down(event, universe, camera),
+                Event::KeyUp { .. } => self.handle_key_up(event, universe, camera),
+                Event::MouseButtonDown { .. } => self.handle_mouse_down(event, universe, camera),
+                Event::MouseButtonUp { .. } => self.handle_mouse_up(event, universe, camera),
+                Event::MouseWheel { .. } => self.handle_mouse_wheel(event, universe, camera),
+                Event::MouseMotion { .. } => self.handle_mouse_motion(event, universe, camera),
                 _ => (),
             }
         }
-        self.complete_actions(universe, camera, frame_end_ns);
+        self.apply_current_movement(camera, Instant::now());
     }
 
-    fn handle_key_down(&mut self, event: &Event, universe: &Arc<Universe>, camera: &mut Camera) {
+    fn handle_key_down(
+        &mut self,
+        event: &(Event, Instant),
+        universe: &Arc<Universe>,
+        camera: &mut Camera,
+    ) {
         let Event::KeyDown {
-            timestamp,
-            keycode,
-            repeat,
-            ..
-        } = event
+            keycode, repeat, ..
+        } = &event.0
         else {
             unreachable!();
         };
@@ -66,17 +70,19 @@ impl Input {
             return;
         }
         if let Some(action) = self.key_to_action(keycode) {
-            self.process_action(action, Press::Down, timestamp, universe, camera);
+            self.process_action(action, Press::Down, event.1, universe, camera);
         }
     }
 
-    fn handle_key_up(&mut self, event: &Event, universe: &Arc<Universe>, camera: &mut Camera) {
+    fn handle_key_up(
+        &mut self,
+        event: &(Event, Instant),
+        universe: &Arc<Universe>,
+        camera: &mut Camera,
+    ) {
         let Event::KeyUp {
-            timestamp,
-            keycode,
-            repeat,
-            ..
-        } = event
+            keycode, repeat, ..
+        } = &event.0
         else {
             unreachable!();
         };
@@ -87,69 +93,67 @@ impl Input {
             self.relative_mouse = false;
         }
         if let Some(action) = self.key_to_action(keycode) {
-            self.process_action(action, Press::Up, timestamp, universe, camera);
+            self.process_action(action, Press::Up, event.1, universe, camera);
         }
     }
 
-    fn handle_mouse_down(&mut self, event: &Event, universe: &Arc<Universe>, camera: &mut Camera) {
-        let Event::MouseButtonDown {
-            timestamp,
-            mouse_btn,
-            ..
-        } = event
-        else {
+    fn handle_mouse_down(
+        &mut self,
+        event: &(Event, Instant),
+        universe: &Arc<Universe>,
+        camera: &mut Camera,
+    ) {
+        let Event::MouseButtonDown { mouse_btn, .. } = &event.0 else {
             unreachable!();
         };
         self.relative_mouse = true;
         if let Some(action) = self.mouse_button_to_action(mouse_btn) {
-            self.process_action(action, Press::Down, timestamp, universe, camera);
+            self.process_action(action, Press::Down, event.1, universe, camera);
         }
     }
 
-    fn handle_mouse_up(&mut self, event: &Event, universe: &Arc<Universe>, camera: &mut Camera) {
-        let Event::MouseButtonUp {
-            timestamp,
-            mouse_btn,
-            ..
-        } = event
-        else {
+    fn handle_mouse_up(
+        &mut self,
+        event: &(Event, Instant),
+        universe: &Arc<Universe>,
+        camera: &mut Camera,
+    ) {
+        let Event::MouseButtonUp { mouse_btn, .. } = &event.0 else {
             unreachable!();
         };
         if let Some(action) = self.mouse_button_to_action(mouse_btn) {
-            self.process_action(action, Press::Up, timestamp, universe, camera);
+            self.process_action(action, Press::Up, event.1, universe, camera);
         }
     }
 
-    fn handle_mouse_wheel(&mut self, event: &Event, universe: &Arc<Universe>, camera: &mut Camera) {
+    fn handle_mouse_wheel(
+        &mut self,
+        event: &(Event, Instant),
+        universe: &Arc<Universe>,
+        camera: &mut Camera,
+    ) {
         let Event::MouseWheel {
-            timestamp,
             direction,
             integer_x,
             integer_y,
             ..
-        } = event
+        } = &event.0
         else {
             unreachable!();
         };
         let actions = self.mouse_wheel_to_action(direction, integer_x, integer_y);
         for action in actions {
-            self.process_action(action, Press::Neither, timestamp, universe, camera);
+            self.process_action(action, Press::Neither, event.1, universe, camera);
         }
     }
 
     fn handle_mouse_motion(
         &mut self,
-        event: &Event,
+        event: &(Event, Instant),
         universe: &Arc<Universe>,
         camera: &mut Camera,
     ) {
-        let Event::MouseMotion {
-            timestamp,
-            xrel,
-            yrel,
-            ..
-        } = event
-        else {
+        let Event::MouseMotion { xrel, yrel, .. } = &event.0 else {
             unreachable!();
         };
         self.process_action(
@@ -159,7 +163,7 @@ impl Input {
                 spin: 0.0,
             },
             Press::Neither,
-            timestamp,
+            event.1,
             universe,
             camera,
         );
@@ -171,7 +175,7 @@ impl Input {
         &mut self,
         action: Action,
         press: Press,
-        timestamp: &u64,
+        timestamp: Instant,
         universe: &Arc<Universe>,
         camera: &mut Camera,
     ) {
@@ -195,11 +199,11 @@ impl Input {
         &mut self,
         action: Action,
         press: Press,
-        timestamp: &u64,
+        timestamp: Instant,
         _universe: &Arc<Universe>,
         camera: &mut Camera,
     ) {
-        self.apply_current_movement(camera, *timestamp);
+        self.apply_current_movement(camera, timestamp);
         let (curr_forward, curr_left, curr_up) = &mut self.held_movement;
         let Action::Move { forward, left, up } = action else {
             unreachable!();
@@ -223,7 +227,7 @@ impl Input {
         &mut self,
         action: Action,
         _press: Press,
-        _timestamp: &u64,
+        _timestamp: Instant,
         _universe: &Arc<Universe>,
         camera: &mut Camera,
     ) {
@@ -247,17 +251,11 @@ impl Input {
         camera.rotation = (theta, phi, psi);
     }
 
-    fn complete_actions(
-        &mut self,
-        _universe: &Arc<Universe>,
-        camera: &mut Camera,
-        frame_end_ns: u64,
-    ) {
-        self.apply_current_movement(camera, frame_end_ns);
-    }
-
-    fn apply_current_movement(&mut self, camera: &mut Camera, timestamp_new: u64) {
-        let dt = (timestamp_new - self.held_movement_last_time) as f64 / 1_000_000_000.0;
+    fn apply_current_movement(&mut self, camera: &mut Camera, timestamp_new: Instant) {
+        let dt = timestamp_new
+            .saturating_duration_since(self.held_movement_last_time)
+            .as_nanos() as f64
+            / 1_000_000_000.0;
         self.held_movement_last_time = timestamp_new;
         let (curr_forward, curr_left, curr_up) = &self.held_movement;
         let magnitude = (curr_forward.powi(2) + curr_left.powi(2) + curr_up.powi(2)).sqrt();
