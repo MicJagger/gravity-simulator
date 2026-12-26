@@ -161,6 +161,11 @@ impl<'a> State<'a> {
     }
 
     #[allow(dead_code)]
+    pub fn window_size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    #[allow(dead_code)]
     pub fn resize(&mut self, new_size: (u32, u32)) {
         if new_size.0 > 0 && new_size.1 > 0 {
             self.config.width = new_size.0;

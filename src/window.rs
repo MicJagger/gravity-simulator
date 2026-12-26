@@ -1,19 +1,23 @@
-use std::time::Instant;
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 
 use sdl3::{EventPump, Sdl, event::Event, keyboard::Keycode};
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 
 use crate::{StopReason, state::State};
 
-pub struct Window {
+pub struct Window<'a> {
     _sdl_context: Sdl,
     window: sdl3::video::Window,
     _size: (u32, u32),
     event_pump: EventPump,
+    state: Arc<Mutex<State<'a>>>,
 }
 
-impl Window {
-    pub fn new(size: (u32, u32)) -> (Window, State<'static>) {
+impl<'a> Window<'a> {
+    pub fn new(size: (u32, u32)) -> Window<'a> {
         let sdl_context = sdl3::init().unwrap();
         let video_subsystem = sdl_context.video().unwrap();
         let window = video_subsystem
@@ -26,15 +30,17 @@ impl Window {
         let raw_window_handle = window.window_handle().unwrap().as_raw();
         let state = pollster::block_on(State::new(raw_display_handle, raw_window_handle, size));
         let event_pump = sdl_context.event_pump().unwrap();
-        (
-            Window {
-                _sdl_context: sdl_context,
-                window,
-                _size: size,
-                event_pump,
-            },
-            state,
-        )
+        Window {
+            _sdl_context: sdl_context,
+            window,
+            _size: size,
+            event_pump,
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+
+    pub fn state(&self) -> Arc<Mutex<State<'a>>> {
+        Arc::clone(&self.state)
     }
 
     pub fn await_inputs(&mut self) -> Result<Vec<(Event, Instant)>, StopReason> {

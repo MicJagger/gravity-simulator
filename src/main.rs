@@ -26,8 +26,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     env_logger::init();
     let stop_signal = Arc::new(Mutex::new(StopReason::Running));
     let window_size = (800u32, 600u32);
-    let (mut window, state) = Window::new(window_size);
-    let state = Arc::new(Mutex::new(state));
+    let mut window = Window::new(window_size);
+    let state = window.state();
     let input_handler = Arc::new(Mutex::new(InputHandler::new()));
     let universe = Arc::new(Universe::new());
     let stop_signal_render_handle = Arc::clone(&stop_signal);
@@ -91,7 +91,7 @@ fn render_thread(
     let state = state.lock().unwrap();
     loop {
         let start = Instant::now();
-        let (uniforms, vertices) = universe.generate_render_data((800, 600));
+        let (uniforms, vertices) = universe.generate_render_data(state.window_size());
         if *stop_signal.lock().unwrap() != StopReason::Running {
             break;
         }
