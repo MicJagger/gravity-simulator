@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{bodies::Bodies, camera::Camera, uniforms::Uniforms, vertices::Vertices};
+use crate::{bodies::Bodies, camera::Camera, renderdata::RenderData};
 
 /// speed of causality c in meters/second
 pub const C: f64 = 299792458.0;
@@ -29,7 +29,7 @@ impl Universe {
         self.camera_mutex.lock().unwrap()
     }
 
-    pub fn generate_render_data(&self, window_size: (u32, u32)) -> (Uniforms, Vertices) {
+    pub fn generate_render_data(&self, window_size: (u32, u32)) -> RenderData {
         let camera = self.camera_mutex.lock().unwrap();
         self.bodies_mutex
             .lock()

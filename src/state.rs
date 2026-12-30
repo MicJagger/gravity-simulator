@@ -6,7 +6,7 @@ use wgpu::{
     util::DeviceExt,
 };
 
-use crate::{uniforms::Uniforms, vertices::Vertices};
+use crate::{renderdata::RenderData, uniforms::Uniforms};
 
 pub struct State<'a> {
     surface: wgpu::Surface<'a>,
@@ -119,7 +119,7 @@ impl<'a> State<'a> {
                 module: &shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(Vertices::vertex_layout())],
+                buffers: &[Some(RenderData::vertex_layout())],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -174,15 +174,21 @@ impl<'a> State<'a> {
         }
     }
 
-    pub fn render(&self, uniforms: &Uniforms, vertices: &Vertices) {
+    pub fn render(&self, render_data: &RenderData) {
         let vertex_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Vertex Buffer"),
-                contents: bytemuck::cast_slice(&vertices.vertices),
+                contents: bytemuck::cast_slice(&render_data.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        let num_vertices = vertices.vertices.len() as u32;
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Index Buffer"),
+                contents: bytemuck::cast_slice(&render_data.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
         let output = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
@@ -221,12 +227,13 @@ impl<'a> State<'a> {
             self.queue.write_buffer(
                 &self.uniform_buffer,
                 0,
-                bytemuck::cast_slice(&[uniforms.mvp]),
+                bytemuck::cast_slice(&[render_data.uniforms.mvp]),
             );
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            render_pass.draw(0..num_vertices, 0..1);
+            render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            render_pass.draw_indexed(0..(render_data.indices.len() * 3) as u32, 0, 0..1);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(output);

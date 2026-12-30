@@ -1,5 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
+use crate::uniforms::Uniforms;
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct Vertex {
@@ -8,14 +10,18 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
-pub struct Vertices {
+pub struct RenderData {
+    pub uniforms: Uniforms,
     pub vertices: Vec<Vertex>,
+    pub indices: Vec<[u32; 3]>,
 }
 
-impl Vertices {
-    pub fn new() -> Self {
-        Vertices {
+impl RenderData {
+    pub fn new(uniforms: Uniforms) -> Self {
+        RenderData {
+            uniforms,
             vertices: Vec::new(),
+            indices: Vec::new(),
         }
     }
 

@@ -1,10 +1,10 @@
 mod bodies;
 mod camera;
 mod inputhandler;
+mod renderdata;
 mod state;
 mod uniforms;
 mod universe;
-mod vertices;
 mod window;
 
 use std::{
@@ -91,11 +91,11 @@ fn render_thread(
     let state = state.lock().unwrap();
     loop {
         let start = Instant::now();
-        let (uniforms, vertices) = universe.generate_render_data(state.window_size());
+        let render_data = universe.generate_render_data(state.window_size());
         if *stop_signal.lock().unwrap() != StopReason::Running {
             break;
         }
-        state.render(&uniforms, &vertices);
+        state.render(&render_data);
         let frame_time = Instant::now() - start;
         if FRAMETIME_TARGET > frame_time {
             spin_sleep::sleep(FRAMETIME_TARGET - frame_time);

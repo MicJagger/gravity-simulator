@@ -12,9 +12,9 @@ use serde_json::Deserializer;
 
 use crate::{
     camera::Camera,
+    renderdata::{RenderData, Vertex},
     uniforms::Uniforms,
     universe::C,
-    vertices::{Vertex, Vertices},
 };
 
 /// gravitational constant G in (meters^3)/(kilograms*seconds^2)
@@ -33,11 +33,13 @@ pub struct Body {
     /// theta, phi, psi in degrees
     pub rotation: (f32, f32, f32),
     /// theta, phi, psi in degrees/second
-    pub rotation_velocity: (f32, f32, f32),
+    pub rotation_velocity: f32,
     /// in kilograms
     pub mass: f64,
     /// in meters
-    pub radius: f64,
+    pub polar_radius: f64,
+    /// in meters
+    pub equatorial_radius: f64,
     /// in watts
     pub luminosity: f64,
 }
@@ -56,15 +58,17 @@ pub struct BodyRef<'a> {
     position: (&'a mut f64, &'a mut f64, &'a mut f64),
     velocity: (&'a mut f64, &'a mut f64, &'a mut f64),
     rotation: (&'a mut f32, &'a mut f32, &'a mut f32),
-    rotation_velocity: (&'a mut f32, &'a mut f32, &'a mut f32),
+    rotation_velocity: &'a mut f32,
     mass: &'a mut f64,
-    radius: &'a mut f64,
+    polar_radius: &'a mut f64,
+    equatorial_radius: &'a mut f64,
     luminosity: &'a mut f64,
     // individual body settings
     radius_scalar: &'a mut f64,
     // body internal
     g_mass: &'a mut f64,
-    radius_scaled: &'a mut f32,
+    polar_radius_scaled: &'a mut f32,
+    equatorial_radius_scaled: &'a mut f32,
 }
 
 #[allow(dead_code)]
@@ -109,20 +113,14 @@ impl<'a> BodyRef<'a> {
         *self.rotation.2 = rotation.2;
     }
 
-    /// theta, phi, psi in degrees/second
-    pub fn rotation_velocity(&self) -> (f32, f32, f32) {
-        (
-            *self.rotation_velocity.0,
-            *self.rotation_velocity.1,
-            *self.rotation_velocity.2,
-        )
+    /// psi in degrees/second
+    pub fn rotation_velocity(&self) -> f32 {
+        *self.rotation_velocity
     }
 
-    /// theta, phi, psi in degrees/second
-    pub fn set_rotation_velocity(&mut self, rotation_velocity: (f32, f32, f32)) {
-        *self.rotation_velocity.0 = rotation_velocity.0;
-        *self.rotation_velocity.1 = rotation_velocity.1;
-        *self.rotation_velocity.2 = rotation_velocity.2;
+    /// psi in degrees/second
+    pub fn set_rotation_velocity(&mut self, rotation_velocity: f32) {
+        *self.rotation_velocity = rotation_velocity;
     }
 
     /// in kilograms
@@ -137,14 +135,25 @@ impl<'a> BodyRef<'a> {
     }
 
     /// in meters
-    pub fn radius(&self) -> f64 {
-        *self.radius
+    pub fn polar_radius(&self) -> f64 {
+        *self.polar_radius
     }
 
     /// in meters
-    pub fn set_radius(&mut self, radius: f64) {
-        *self.radius = radius;
-        self.update_radius_scaled();
+    pub fn set_polar_radius(&mut self, polar_radius: f64) {
+        *self.polar_radius = polar_radius;
+        *self.polar_radius_scaled = self.scale_radius(polar_radius);
+    }
+
+    /// in meters
+    pub fn equatorial_radius(&self) -> f64 {
+        *self.equatorial_radius
+    }
+
+    /// in meters
+    pub fn set_equatorial_radius(&mut self, equatorial_radius: f64) {
+        *self.equatorial_radius = equatorial_radius;
+        *self.equatorial_radius_scaled = self.scale_radius(equatorial_radius);
     }
 
     /// in watts
@@ -164,7 +173,8 @@ impl<'a> BodyRef<'a> {
 
     pub fn set_radius_scalar(&mut self, radius_scalar: f64) {
         *self.radius_scalar = radius_scalar;
-        self.update_radius_scaled();
+        *self.polar_radius_scaled = self.scale_radius(*self.polar_radius);
+        *self.equatorial_radius_scaled = self.scale_radius(*self.equatorial_radius);
     }
 
     pub fn clone(&self) -> Body {
@@ -175,14 +185,14 @@ impl<'a> BodyRef<'a> {
             rotation: self.rotation(),
             rotation_velocity: self.rotation_velocity(),
             mass: self.mass(),
-            radius: self.radius(),
+            polar_radius: self.polar_radius(),
+            equatorial_radius: self.equatorial_radius(),
             luminosity: self.luminosity(),
         }
     }
 
-    fn update_radius_scaled(&mut self) {
-        *self.radius_scaled =
-            (*self.radius * *self.radius_scalar * self.radii_scalar_all * VISUAL_SCALAR) as f32;
+    fn scale_radius(&self, radius: f64) -> f32 {
+        (radius * *self.radius_scalar * self.radii_scalar_all * VISUAL_SCALAR) as f32
     }
 }
 
@@ -208,17 +218,17 @@ pub struct Bodies {
     rots_theta: Vec<f32>,
     rots_phi: Vec<f32>,
     rots_psi: Vec<f32>,
-    rot_vels_theta: Vec<f32>,
-    rot_vels_phi: Vec<f32>,
     rot_vels_psi: Vec<f32>,
     masses: Vec<f64>,
-    radii: Vec<f64>,
+    polar_radii: Vec<f64>,
+    equatorial_radii: Vec<f64>,
     luminosities: Vec<f64>,
     // individual body settings
     radii_scalars: Vec<f64>,
     // body internal
     g_masses: Vec<f64>,
-    radii_scaled: Vec<f32>,
+    polar_radii_scaled: Vec<f32>,
+    equatorial_radii_scaled: Vec<f32>,
 }
 
 impl Bodies {
@@ -254,10 +264,23 @@ impl Bodies {
     #[allow(dead_code)]
     pub fn set_radii_scalar_all(&mut self, radii_scalar_all: f64) {
         self.radii_scalar_all = radii_scalar_all;
-        for (radius, radius_scalar, radius_scaled) in
-            itertools::izip!(&self.radii, &self.radii_scalars, &mut self.radii_scaled)
-        {
-            *radius_scaled = (*radius * radii_scalar_all * *radius_scalar * VISUAL_SCALAR) as f32
+        for (
+            radius_scalar,
+            polar_radius,
+            polar_radius_scaled,
+            equatorial_radius,
+            equatorial_radius_scaled,
+        ) in itertools::izip!(
+            &self.radii_scalars,
+            &self.polar_radii,
+            &mut self.polar_radii_scaled,
+            &self.equatorial_radii,
+            &mut self.equatorial_radii_scaled
+        ) {
+            *polar_radius_scaled =
+                (*polar_radius * radii_scalar_all * *radius_scalar * VISUAL_SCALAR) as f32;
+            *equatorial_radius_scaled =
+                (*equatorial_radius * radii_scalar_all * *radius_scalar * VISUAL_SCALAR) as f32;
         }
     }
 
@@ -274,15 +297,15 @@ impl Bodies {
             &mut self.rots_theta,
             &mut self.rots_phi,
             &mut self.rots_psi,
-            &mut self.rot_vels_theta,
-            &mut self.rot_vels_phi,
             &mut self.rot_vels_psi,
             &mut self.masses,
-            &mut self.radii,
+            &mut self.polar_radii,
+            &mut self.equatorial_radii,
             &mut self.luminosities,
             &mut self.radii_scalars,
             &mut self.g_masses,
-            &mut self.radii_scaled,
+            &mut self.polar_radii_scaled,
+            &mut self.equatorial_radii_scaled,
         )
         .map(|fields| BodyRef {
             tick_rate: &self.tick_rate,
@@ -294,13 +317,15 @@ impl Bodies {
             position: (fields.1, fields.2, fields.3),
             velocity: (fields.4, fields.5, fields.6),
             rotation: (fields.7, fields.8, fields.9),
-            rotation_velocity: (fields.10, fields.11, fields.12),
-            mass: fields.13,
-            radius: fields.14,
-            luminosity: fields.15,
-            radius_scalar: fields.16,
-            g_mass: fields.17,
-            radius_scaled: fields.18,
+            rotation_velocity: fields.10,
+            mass: fields.11,
+            polar_radius: fields.12,
+            equatorial_radius: fields.13,
+            luminosity: fields.14,
+            radius_scalar: fields.15,
+            g_mass: fields.16,
+            polar_radius_scaled: fields.17,
+            equatorial_radius_scaled: fields.18,
         })
     }
 
@@ -345,16 +370,14 @@ impl Bodies {
                 &mut self.rots_phi[index],
                 &mut self.rots_psi[index],
             ),
-            rotation_velocity: (
-                &mut self.rot_vels_theta[index],
-                &mut self.rot_vels_phi[index],
-                &mut self.rot_vels_psi[index],
-            ),
+            rotation_velocity: &mut self.rot_vels_psi[index],
             mass: &mut self.masses[index],
-            radius: &mut self.radii[index],
+            polar_radius: &mut self.polar_radii[index],
+            equatorial_radius: &mut self.equatorial_radii[index],
             luminosity: &mut self.luminosities[index],
             g_mass: &mut self.g_masses[index],
-            radius_scaled: &mut self.radii_scaled[index],
+            polar_radius_scaled: &mut self.polar_radii_scaled[index],
+            equatorial_radius_scaled: &mut self.equatorial_radii_scaled[index],
             radius_scalar: &mut self.radii_scalars[index],
         }
     }
@@ -387,16 +410,17 @@ impl Bodies {
         self.rots_theta.push(body.rotation.0);
         self.rots_phi.push(body.rotation.1);
         self.rots_psi.push(body.rotation.2);
-        self.rot_vels_theta.push(body.rotation_velocity.0);
-        self.rot_vels_phi.push(body.rotation_velocity.1);
-        self.rot_vels_psi.push(body.rotation_velocity.2);
+        self.rot_vels_psi.push(body.rotation_velocity);
         self.masses.push(body.mass);
-        self.radii.push(body.radius);
+        self.polar_radii.push(body.polar_radius);
+        self.equatorial_radii.push(body.equatorial_radius);
         self.luminosities.push(body.luminosity);
         self.radii_scalars.push(1.0);
         self.g_masses.push(body.mass * G * self.gravity_scalar);
-        self.radii_scaled
-            .push((body.radius * self.radii_scalar_all * VISUAL_SCALAR) as f32);
+        self.polar_radii_scaled
+            .push((body.polar_radius * self.radii_scalar_all * VISUAL_SCALAR) as f32);
+        self.equatorial_radii_scaled
+            .push((body.equatorial_radius * self.radii_scalar_all * VISUAL_SCALAR) as f32);
         Ok(())
     }
 
@@ -419,15 +443,15 @@ impl Bodies {
             self.rots_theta.pop();
             self.rots_phi.pop();
             self.rots_psi.pop();
-            self.rot_vels_theta.pop();
-            self.rot_vels_phi.pop();
             self.rot_vels_psi.pop();
             self.masses.pop();
-            self.radii.pop();
+            self.polar_radii.pop();
+            self.equatorial_radii.pop();
             self.luminosities.pop();
             self.radii_scalars.pop();
             self.g_masses.pop();
-            self.radii_scaled.pop();
+            self.polar_radii_scaled.pop();
+            self.equatorial_radii_scaled.pop();
             return Ok(());
         }
         const UNRCHBL: &str = "this should be unreachable";
@@ -441,15 +465,15 @@ impl Bodies {
         self.rots_theta[index] = self.rots_theta.pop().expect(UNRCHBL);
         self.rots_phi[index] = self.rots_phi.pop().expect(UNRCHBL);
         self.rots_psi[index] = self.rots_psi.pop().expect(UNRCHBL);
-        self.rot_vels_theta[index] = self.rot_vels_theta.pop().expect(UNRCHBL);
-        self.rot_vels_phi[index] = self.rot_vels_phi.pop().expect(UNRCHBL);
         self.rot_vels_psi[index] = self.rot_vels_psi.pop().expect(UNRCHBL);
         self.masses[index] = self.masses.pop().expect(UNRCHBL);
-        self.radii[index] = self.radii.pop().expect(UNRCHBL);
+        self.polar_radii[index] = self.polar_radii.pop().expect(UNRCHBL);
+        self.equatorial_radii[index] = self.equatorial_radii.pop().expect(UNRCHBL);
         self.luminosities[index] = self.luminosities.pop().expect(UNRCHBL);
         self.radii_scalars[index] = self.radii_scalars.pop().expect(UNRCHBL);
         self.g_masses[index] = self.g_masses.pop().expect(UNRCHBL);
-        self.radii_scaled[index] = self.radii_scaled.pop().expect(UNRCHBL);
+        self.polar_radii_scaled[index] = self.polar_radii_scaled.pop().expect(UNRCHBL);
+        self.equatorial_radii_scaled[index] = self.equatorial_radii_scaled.pop().expect(UNRCHBL);
         Ok(())
     }
 
@@ -467,15 +491,15 @@ impl Bodies {
         self.rots_theta.clear();
         self.rots_phi.clear();
         self.rots_psi.clear();
-        self.rot_vels_theta.clear();
-        self.rot_vels_phi.clear();
         self.rot_vels_psi.clear();
         self.masses.clear();
-        self.radii.clear();
+        self.polar_radii.clear();
+        self.equatorial_radii.clear();
         self.luminosities.clear();
         self.radii_scalars.clear();
         self.g_masses.clear();
-        self.radii_scaled.clear();
+        self.polar_radii_scaled.clear();
+        self.equatorial_radii_scaled.clear();
     }
 
     pub fn tick(&mut self) -> Duration {
@@ -554,78 +578,95 @@ impl Bodies {
             *y += *vy * time_elapsed;
             *z += *vz * time_elapsed;
         }
-        for (theta, phi, psi, vtheta, vphi, vpsi) in itertools::izip!(
-            &mut self.rots_theta,
-            &mut self.rots_phi,
-            &mut self.rots_psi,
-            &self.rot_vels_theta,
-            &self.rot_vels_phi,
-            &self.rot_vels_psi
-        ) {
-            *theta = ((*vtheta * time_elapsed as f32) + *theta) % 360.0;
-            *phi = ((*vphi * time_elapsed as f32) + *phi) % 360.0;
+        for (psi, vpsi) in itertools::izip!(&mut self.rots_psi, &self.rot_vels_psi) {
             *psi = ((*vpsi * time_elapsed as f32) + *psi) % 360.0;
         }
     }
 
-    pub fn generate_vertices(
-        &self,
-        camera: &Camera,
-        window_size: (u32, u32),
-    ) -> (Uniforms, Vertices) {
+    pub fn generate_vertices(&self, camera: &Camera, window_size: (u32, u32)) -> RenderData {
         let aspect_ratio = (window_size.0 as f32) / (window_size.1 as f32);
         let uniforms = Uniforms::new(aspect_ratio, camera.fov, camera);
-        let mut vertices = Vertices::new();
-        // TODO: later decide on a good preallocation amount
-        vertices.vertices = Vec::with_capacity(self.names.len());
-        for (x, y, z, radius) in itertools::izip!(
+        let mut render_data = RenderData::new(uniforms);
+        // TODO: decide on a good preallocation amount
+        render_data.vertices = Vec::with_capacity(self.names.len());
+        for (body_number, (x, y, z, polar_radius, equatorial_radius)) in itertools::izip!(
             &self.positions_x,
             &self.positions_y,
             &self.positions_z,
-            &self.radii_scaled
-        ) {
+            &self.polar_radii_scaled,
+            &self.equatorial_radii_scaled
+        )
+        .enumerate()
+        {
             // TODO: add VISUAL_SCALAR precalculating to camera position, rewrite this expression to (a * b) + c
-            let offset_x = (VISUAL_SCALAR * (x - camera.position.0)) as f32;
-            let offset_y = (VISUAL_SCALAR * (y - camera.position.1)) as f32;
-            let offset_z = (VISUAL_SCALAR * (z - camera.position.2)) as f32;
-            // TODO: actually use pre-constructed spheres/ellipsoids instead of this temp test
-            let vertex = Vertex {
-                position: [offset_x + radius, offset_y, offset_z],
+            let center_x = (VISUAL_SCALAR * (x - camera.position.0)) as f32;
+            let center_y = (VISUAL_SCALAR * (y - camera.position.1)) as f32;
+            let center_z = (VISUAL_SCALAR * (z - camera.position.2)) as f32;
+            // TODO: actually use pre-constructed spheres/ellipsoids and offset instead of generating them every time
+            const STACK_COUNT: usize = 4; //32;
+            const SECTOR_COUNT: usize = 8; //64;
+            const STACK_ANGLE: f32 = 180.0 / (STACK_COUNT + 1) as f32;
+            const SECTOR_ANGLE: f32 = 360.0 / SECTOR_COUNT as f32;
+            const BODY_VERTEX_COUNT: usize = 1 + (STACK_COUNT * SECTOR_COUNT) + 1;
+            let top_vertex = Vertex {
+                position: [center_x, center_y, center_z + polar_radius],
                 color: [1.0, 1.0, 1.0],
                 uv: [0.0, 0.0],
             };
-            vertices.vertices.push(vertex);
-            let vertex = Vertex {
-                position: [offset_x, offset_y, offset_z + radius],
+            render_data.vertices.push(top_vertex);
+            let bottom_vertex = Vertex {
+                position: [center_x, center_y, center_z - polar_radius],
                 color: [1.0, 1.0, 1.0],
                 uv: [0.0, 0.0],
             };
-            vertices.vertices.push(vertex);
-            let vertex = Vertex {
-                position: [offset_x, offset_y + radius, offset_z],
-                color: [1.0, 1.0, 1.0],
-                uv: [0.0, 0.0],
-            };
-            vertices.vertices.push(vertex);
-            let vertex = Vertex {
-                position: [offset_x - radius, offset_y, offset_z],
-                color: [1.0, 1.0, 1.0],
-                uv: [0.0, 0.0],
-            };
-            vertices.vertices.push(vertex);
-            let vertex = Vertex {
-                position: [offset_x, offset_y, offset_z - radius],
-                color: [1.0, 1.0, 1.0],
-                uv: [0.0, 0.0],
-            };
-            vertices.vertices.push(vertex);
-            let vertex = Vertex {
-                position: [offset_x, offset_y - radius, offset_z],
-                color: [1.0, 1.0, 1.0],
-                uv: [0.0, 0.0],
-            };
-            vertices.vertices.push(vertex);
+            for i in 1..=STACK_COUNT {
+                let phi = (i as f32 * STACK_ANGLE).to_radians();
+                let z_height = polar_radius * phi.cos();
+                let radius = equatorial_radius * phi.sin();
+                for j in 0..SECTOR_COUNT {
+                    let theta = (j as f32 * SECTOR_ANGLE).to_radians();
+                    let mut vertex = bottom_vertex.clone();
+                    vertex.position = [
+                        center_x + (radius * theta.cos()),
+                        center_y + (radius * theta.sin()),
+                        center_z + z_height,
+                    ];
+                    render_data.vertices.push(vertex);
+                }
+            }
+            render_data.vertices.push(bottom_vertex);
+            let body_start_index = body_number * BODY_VERTEX_COUNT;
+            for i in 1..=SECTOR_COUNT {
+                render_data.indices.push([
+                    (body_start_index) as u32,
+                    (body_start_index + i) as u32,
+                    (body_start_index + (i % SECTOR_COUNT + 1)) as u32,
+                ]);
+            }
+            for i in 0..(STACK_COUNT - 1) {
+                let starting_index = body_start_index + SECTOR_COUNT * i + 1;
+                for j in 0..SECTOR_COUNT {
+                    render_data.indices.push([
+                        (starting_index + ((j + 1) % SECTOR_COUNT)) as u32,
+                        (starting_index + j) as u32,
+                        (starting_index + j + SECTOR_COUNT) as u32,
+                    ]);
+                    render_data.indices.push([
+                        (starting_index + ((j + 1) % SECTOR_COUNT)) as u32,
+                        (starting_index + j + SECTOR_COUNT) as u32,
+                        (starting_index + ((j + 1) % SECTOR_COUNT) + SECTOR_COUNT) as u32,
+                    ]);
+                }
+            }
+            for i in 0..SECTOR_COUNT {
+                let starting_index = body_start_index + BODY_VERTEX_COUNT - 1 - SECTOR_COUNT;
+                render_data.indices.push([
+                    (starting_index + i) as u32,
+                    (starting_index + SECTOR_COUNT) as u32,
+                    (starting_index + ((i + 1) % SECTOR_COUNT)) as u32,
+                ]);
+            }
         }
-        (uniforms, vertices)
+        render_data
     }
 }
